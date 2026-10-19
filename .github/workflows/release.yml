@@ -31,7 +31,7 @@ permissions:
 
 jobs:
   release:
-    uses: argyle-labs/.github/.github/workflows/plugin-release.yml@main
+    uses: argyle-labs/.github/.github/workflows/plugin-release.yml@v1
     secrets: inherit
     with:
       channel: ${{ inputs.channel }}
