@@ -185,7 +185,7 @@ pub fn to_unit(base_url: &str, book: &api::Book) -> Option<MediaUnit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plugin_toolkit::serde_json::{self, json};
+    use plugin_toolkit::serde_json;
     use std::sync::{Arc, Mutex};
 
     #[test]
@@ -227,7 +227,14 @@ mod tests {
                 let (status, body) = route(&path)
                     .or_else(|| catalog_nav(&path))
                     .unwrap_or((404, "Not Found".to_string()));
-                Ok(json!({"status": status, "headers": [], "body": body.into_bytes()}).to_string())
+                Ok(
+                    plugin_toolkit::serde_json::to_string(&plugin_toolkit::abi::HttpResponse {
+                        status,
+                        headers: vec![],
+                        body: body.into_bytes(),
+                    })
+                    .unwrap(),
+                )
             }),
             body,
         );
@@ -419,7 +426,9 @@ mod tests {
     fn units_without_an_endpoint_is_not_found() {
         let e = plugin_toolkit::capsink::with_cap_sink(
             Box::new(|cap: &str, _: &str| match cap {
-                "db.op" => Ok(json!({"rows": []}).to_string()),
+                "db.op" => {
+                    Ok(serde_json::to_string(&plugin_toolkit::abi::DbReply::default()).unwrap())
+                }
                 _ => Err(format!("unexpected {cap}")),
             }),
             || block(CwMedia.units()).unwrap_err(),
@@ -606,7 +615,11 @@ mod tests {
             Box::new(move |cap: &str, _: &str| {
                 log.lock().unwrap().push(cap.to_string());
                 match cap {
-                    "secret.op" => Ok(json!({"value": null}).to_string()),
+                    "secret.op" => Ok(serde_json::to_string(&plugin_toolkit::abi::SecretReply {
+                        value: None,
+                        found: false,
+                    })
+                    .unwrap()),
                     _ => Err(format!("unexpected {cap}")),
                 }
             }),
