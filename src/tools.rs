@@ -150,7 +150,12 @@ async fn calibre_web_library_refresh(args: EndpointArgs, _ctx: &ToolCtx) -> Resu
 mod tests {
     #[test]
     fn tools_declare_roles_and_gating() {
-        let role = |n| plugin_toolkit::dispatch::required_role(n);
+        let role = |n: &str| {
+            plugin_toolkit::tool_registry::registered_tools()
+                .iter()
+                .find(|t| t.name() == n)
+                .map(|t| t.required_role())
+        };
         for n in [
             "calibre-web.books.list",
             "calibre-web.series.list",
@@ -159,7 +164,11 @@ mod tests {
             assert_eq!(role(n), Some("read"), "{n}");
         }
         assert_eq!(role("calibre-web.library.refresh"), Some("admin"));
-        let gated = plugin_toolkit::dispatch::execute_gated_names();
+        let gated = plugin_toolkit::tool_registry::registered_tools()
+            .iter()
+            .filter(|t| t.execute_gated())
+            .map(|t| t.name())
+            .collect::<Vec<_>>();
         assert!(gated.contains(&"calibre-web.library.refresh"));
         assert!(!gated.contains(&"calibre-web.books.list"));
     }
