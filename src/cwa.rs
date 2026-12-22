@@ -249,7 +249,9 @@ impl Cw {
 }
 
 fn cookie_value(cookie: &str) -> Result<HeaderValue> {
-    HeaderValue::from_str(cookie).map_err(|_| anyhow!("calibre-web set an invalid session cookie"))
+    cookie
+        .parse::<HeaderValue>()
+        .map_err(|_| anyhow!("calibre-web set an invalid session cookie"))
 }
 
 async fn send(
