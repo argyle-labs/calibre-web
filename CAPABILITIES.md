@@ -1,7 +1,7 @@
 # calibre-web — ServiceBackend contract
 
 Pure-Rust plugin (**no bash/compose/provision scripts**) driven by the generic
-`service.*` surface, plus OPDS library tools and an `ebooks` media facet.
+`service.*` surface, plus an `ebooks` media facet implementing orca's generic media verbs.
 Runtimes: **docker,podman,lxc,vm**.
 
 ## Per-plugin code (the only work this repo owns)

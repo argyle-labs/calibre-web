@@ -246,6 +246,108 @@ impl Cw {
             .insert(self.session_key(), cookie.clone());
         Ok(cookie)
     }
+
+    async fn page_csrf(&self, cookie: &str) -> Result<Option<String>> {
+        let req = self
+            .http()
+            .get(format!("{}/", self.base_url()))
+            .follow_redirects(false)
+            .header("cookie", cookie_value(cookie)?);
+        let (status, _, body) = send("GET /", req).await?;
+        match status {
+            200..=299 => csrf_token(&body)
+                .map(Some)
+                .ok_or_else(|| anyhow!("GET /: no CSRF token on the logged-in page")),
+            300..=399 | 401 => Ok(None),
+            _ => bail!("GET /: HTTP {status} {}", error_excerpt(&body)),
+        }
+    }
+
+    /// POST over a logged-in web-UI session with its CSRF token; a stale cached
+    /// session is replaced by one fresh login.
+    async fn post_authed(
+        &self,
+        path: &str,
+        build: impl Fn(
+            plugin_toolkit::reqwest::RequestBuilder,
+        ) -> plugin_toolkit::reqwest::RequestBuilder,
+    ) -> Result<String> {
+        let what = format!("POST {path}");
+        for fresh in [false, true] {
+            let cached = sessions()
+                .lock()
+                .map_err(|_| anyhow!("session cache poisoned"))?
+                .get(&self.session_key())
+                .cloned();
+            let cookie = match cached {
+                Some(c) if !fresh => c,
+                _ => self.login().await?,
+            };
+            let Some(csrf) = self.page_csrf(&cookie).await? else {
+                self.forget_session();
+                continue;
+            };
+            let req = build(
+                self.http()
+                    .post(format!("{}{path}", self.base_url()))
+                    .follow_redirects(false)
+                    .header("cookie", cookie_value(&cookie)?)
+                    .header(
+                        "x-csrftoken",
+                        csrf.parse::<HeaderValue>()
+                            .map_err(|_| anyhow!("{what}: invalid CSRF token"))?,
+                    ),
+            );
+            let (status, _, body) = send(&what, req).await?;
+            match status {
+                200..=299 => return Ok(body),
+                300..=399 | 401 => self.forget_session(),
+                403 => bail!(
+                    "{what}: HTTP 403; '{}' lacks the calibre-web role this needs",
+                    self.username()
+                ),
+                _ => bail!("{what}: HTTP {status} {}", error_excerpt(&body)),
+            }
+        }
+        bail!("{what}: the new calibre-web session was not accepted")
+    }
+
+    /// The admin "reconnect database" action (`POST /shutdown`, parameter 2);
+    /// needs a logged-in session with the admin role.
+    pub async fn reload_library(&self) -> Result<()> {
+        self.post_authed("/shutdown", |r| {
+            r.json(&plugin_toolkit::serde_json::json!({ "parameter": 2 }))
+        })
+        .await
+        .map(drop)
+    }
+
+    /// One field via the book-table editor; needs the edit role.
+    pub async fn edit_field(&self, book_id: u64, field: &str, value: &str) -> Result<()> {
+        let body = self
+            .post_authed(&format!("/ajax/editbooks/{field}"), |r| {
+                r.form_urlencoded(&[
+                    QueryParam::new("pk", &book_id.to_string()),
+                    QueryParam::new("value", &value),
+                ])
+            })
+            .await?;
+        if body.trim_start().starts_with('<') {
+            bail!("POST /ajax/editbooks/{field}: expected JSON, got a page");
+        }
+        Ok(())
+    }
+
+    /// Deletes the whole book (all formats); needs the delete role.
+    pub async fn delete_book(&self, book_id: u64) -> Result<()> {
+        let body = self
+            .post_authed(&format!("/ajax/delete/{book_id}"), |r| r)
+            .await?;
+        if body.contains(r#""type": "danger""#) || body.contains(r#""type":"danger""#) {
+            bail!("POST /ajax/delete/{book_id}: {}", error_excerpt(&body));
+        }
+        Ok(())
+    }
 }
 
 fn cookie_value(cookie: &str) -> Result<HeaderValue> {

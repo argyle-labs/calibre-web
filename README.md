@@ -82,29 +82,25 @@ orca service.backup calibre-web      # location-agnostic backup (tar; PBS on Pro
 orca service.configure calibre-web   # apply config via the upstream API
 ```
 
-Library tools read the OPDS catalog with HTTP Basic auth as a calibre-web user.
-Register an endpoint with a `username`, a `password` secret, and a route.
+The library is exposed through orca's generic `ebooks` media verbs (no
+plugin-specific tools). Register an endpoint with a `username`, a `password`
+secret, and a route; reads use the OPDS catalog over HTTP Basic auth, writes a
+logged-in web-UI session with its CSRF token.
 
-| Tool | Role | Upstream |
+| Media verb | Upstream | calibre-web role |
 |---|---|---|
-| `calibre-web.books.list` | read | `/opds/books/letter/00` |
-| `calibre-web.series.list` | read | `/opds/series/letter/00` |
-| `calibre-web.authors.list` | read | `/opds/author/letter/00` |
-| `calibre-web.library.refresh` | admin | `GET /reconnect` (needs `-r` or `CALIBRE_RECONNECT=1`) |
+| `list`, `units`, `library_state`, `metadata_get`, `series_audit` | `/opds/books/letter/00` (+ `/ajax/listbooks` for series) | any |
+| `collection_get` (series) | `/opds/series/letter/00` | any |
+| `scan`, `rescan` | `POST /shutdown` "reconnect database" | admin |
+| `metadata_set` | `POST /ajax/editbooks/<field>` | edit |
+| `dedupe` (same title + authors) | `POST /ajax/delete/<id>` | delete |
 
-The list tools return one page: `--limit` (default 500, max 2000) entries from
-`--offset`, plus `next_offset` to pass on the next call (null on the last page).
-
-`-r` / `CALIBRE_RECONNECT=1` opens `/reconnect` with no auth and no CSRF check.
-Enable it only behind the LAN/Caddy boundary, or block `/reconnect` at the proxy
-for everything except orca.
-
-The plugin registers an `ebooks` media facet whose units are the owned books,
-for ebook and audiobook parity.
+Calibre-Web has no per-item scan: `scan` and `rescan` reload the Calibre
+database for every scope. Every mutating verb honours `dry_run`.
 
 ## Layout
 
-- `src/` — the plugin (pure Rust): the `ServiceBackend` descriptor, the OPDS client, tools, and the media facet.
+- `src/` — the plugin (pure Rust): the `ServiceBackend` descriptor, the OPDS client, and the media facet.
 - `docs/` — standalone operator notes.
 - [CAPABILITIES.md](CAPABILITIES.md) — the service-backend contract checklist.
 - `assets/` — plugin icon.

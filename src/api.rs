@@ -205,11 +205,6 @@ impl Cw {
         self.feed(&path, offset, limit).await
     }
 
-    pub async fn authors_page(&self, offset: usize, limit: usize) -> Result<Page> {
-        let path = self.catalog("author").await?;
-        self.feed(&path, offset, limit).await
-    }
-
     pub async fn books(&self) -> Result<Vec<Book>> {
         let page = self.books_page(0, MAX_ENTRIES).await?;
         if page.next_offset.is_some() {
@@ -220,20 +215,6 @@ impl Cw {
 
     pub async fn series(&self) -> Result<Vec<CatalogEntry>> {
         Ok(self.series_page(0, MAX_ENTRIES).await?.entries)
-    }
-
-    pub async fn authors(&self) -> Result<Vec<CatalogEntry>> {
-        Ok(self.authors_page(0, MAX_ENTRIES).await?.entries)
-    }
-
-    pub async fn reconnect(&self) -> Result<()> {
-        match self.get("/reconnect", 0).await? {
-            (200..=299, _) => Ok(()),
-            (404, _) => bail!(
-                "GET /reconnect: HTTP 404; the route is off. -r / CALIBRE_RECONNECT=1 opens an unauthenticated, CSRF-free route: enable it only behind the LAN/Caddy boundary, or block /reconnect at the proxy except for orca"
-            ),
-            (status, body) => bail!("GET /reconnect: HTTP {status} {}", error_excerpt(&body)),
-        }
     }
 }
 
