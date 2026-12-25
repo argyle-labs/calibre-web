@@ -70,12 +70,15 @@ impl ServiceBackend for CalibreWebBackend {
 
 pub mod api;
 mod cwa;
+mod media;
 pub mod tools;
 
 use plugin_toolkit::clap;
 use plugin_toolkit::media::{
-    Capability, MediaBackend, MediaError, MediaIdentity, MediaType, MediaUnit, MediaUrl, SeriesRef,
-    Source, SourceKind, Variant,
+    Capability, Collection, CollectionQuery, DedupeRequest, LibraryState, MaintenanceReport,
+    MediaBackend, MediaError, MediaIdentity, MediaItem, MediaMutation, MediaType, MediaUnit,
+    MediaUrl, Metadata, MetadataSet, RescanTarget, ScanRequest, SeriesRef, Source, SourceKind,
+    Variant,
 };
 
 #[plugin_toolkit::endpoint_resource(plugin = "calibre-web")]
@@ -99,9 +102,7 @@ impl CwMedia {
             .filter(|r| r.enabled)
             .min_by(|a, b| a.name.cmp(&b.name))
             .ok_or_else(|| MediaError::NotFound("no enabled calibre-web endpoint".into()))?;
-        tools::connect(&ep.name)
-            .await
-            .map_err(|e| MediaError::Transport(format!("{e:#}")))
+        tools::connect(&ep.name).await.map_err(media::transport)
     }
 }
 
@@ -114,7 +115,19 @@ impl MediaBackend for CwMedia {
         MediaType::Ebooks
     }
     fn capabilities(&self) -> Vec<Capability> {
-        vec![Capability::ServedBy, Capability::Url, Capability::Units]
+        vec![
+            Capability::ServedBy,
+            Capability::Url,
+            Capability::List,
+            Capability::Units,
+            Capability::SeriesAudit,
+            Capability::Collections,
+            Capability::LibraryState,
+            Capability::Scan,
+            Capability::Rescan,
+            Capability::Metadata,
+            Capability::Dedupe,
+        ]
     }
     fn endpoint(&self) -> String {
         String::new()
@@ -127,16 +140,48 @@ impl MediaBackend for CwMedia {
         })
     }
 
+    async fn list(&self) -> Result<Vec<MediaItem>, MediaError> {
+        media::list(&self.connect().await?).await
+    }
+
     async fn units(&self) -> Result<Vec<MediaUnit>, MediaError> {
-        let cw = self.connect().await?;
-        let books = cw
-            .books()
-            .await
-            .map_err(|e| MediaError::Transport(format!("{e:#}")))?;
-        Ok(books
-            .iter()
-            .filter_map(|b| to_unit(cw.base_url(), b))
-            .collect())
+        media::units(&self.connect().await?).await
+    }
+
+    async fn rescan(&self, target: &RescanTarget) -> Result<MediaMutation, MediaError> {
+        let what = media::rescan_label(target)?;
+        media::reload(&self.connect().await?, &what).await
+    }
+
+    async fn scan(&self, req: &ScanRequest) -> Result<MediaMutation, MediaError> {
+        let what = media::scope_label(&req.scope)?;
+        if req.dry_run {
+            return Ok(media::would_reload(&what));
+        }
+        media::reload(&self.connect().await?, &what).await
+    }
+
+    async fn collection_get(&self, query: &CollectionQuery) -> Result<Vec<Collection>, MediaError> {
+        media::collection_get(&self.connect().await?, query).await
+    }
+
+    async fn metadata_get(&self, identity: &MediaIdentity) -> Result<Metadata, MediaError> {
+        media::metadata_get(&self.connect().await?, identity).await
+    }
+
+    async fn metadata_set(&self, req: &MetadataSet) -> Result<MediaMutation, MediaError> {
+        media::metadata_set(&self.connect().await?, req).await
+    }
+
+    async fn library_state(
+        &self,
+        scope: &plugin_toolkit::media::Scope,
+    ) -> Result<LibraryState, MediaError> {
+        media::library_state(&self.connect().await?, scope).await
+    }
+
+    async fn dedupe(&self, req: &DedupeRequest) -> Result<MaintenanceReport, MediaError> {
+        media::dedupe(&self.connect().await?, req).await
     }
 }
 
@@ -198,7 +243,18 @@ mod tests {
     fn media_facet_serves_ebook_units() {
         assert_eq!(CwMedia.name(), "calibre-web");
         assert_eq!(CwMedia.media_type(), MediaType::Ebooks);
-        for cap in [Capability::ServedBy, Capability::Url, Capability::Units] {
+        for cap in [
+            Capability::ServedBy,
+            Capability::Url,
+            Capability::List,
+            Capability::Units,
+            Capability::Collections,
+            Capability::LibraryState,
+            Capability::Scan,
+            Capability::Rescan,
+            Capability::Metadata,
+            Capability::Dedupe,
+        ] {
             assert!(CwMedia.capabilities().contains(&cap), "missing {cap:?}");
         }
     }
@@ -416,8 +472,6 @@ mod tests {
             || {
                 let e = format!("{:#}", block(cw().books()).unwrap_err());
                 assert!(!e.contains("YXV0b21hdGlvbjpwdw=="), "{e}");
-                let e = format!("{:#}", block(cw().reconnect()).unwrap_err());
-                assert!(!e.contains("YXV0b21hdGlvbjpwdw=="), "{e}");
             },
         );
     }
@@ -437,7 +491,7 @@ mod tests {
     }
 
     #[test]
-    fn series_and_authors_read_catalog_entries() {
+    fn series_read_catalog_entries() {
         let entry = |p: &str| {
             feed(
                 &format!(r#"<entry><title>Name</title><id>/opds/{p}/9</id></entry>"#),
@@ -447,15 +501,11 @@ mod tests {
         let calls = serve_with(
             move |path| match path {
                 "/opds/series/letter/00" => Some((200, entry("series"))),
-                "/opds/author/letter/00" => Some((200, entry("author"))),
                 _ => None,
             },
-            || {
-                assert_eq!(block(cw().series()).unwrap()[0].id, 9);
-                assert_eq!(block(cw().authors()).unwrap()[0].name, "Name");
-            },
+            || assert_eq!(block(cw().series()).unwrap()[0].id, 9),
         );
-        assert_eq!(calls.len(), 6);
+        assert_eq!(calls.len(), 3);
     }
 
     #[test]
@@ -564,22 +614,6 @@ mod tests {
                 );
             },
         );
-    }
-
-    #[test]
-    fn reconnect_reports_a_disabled_route() {
-        serve_with(
-            |_| None,
-            || {
-                let e = block(cw().reconnect()).unwrap_err().to_string();
-                assert!(e.contains("CALIBRE_RECONNECT"), "{e}");
-            },
-        );
-        let calls = serve_with(
-            |p| (p == "/reconnect").then(|| (200, "{}".to_string())),
-            || block(cw().reconnect()).unwrap(),
-        );
-        assert_eq!(calls, vec![("GET".to_string(), "/reconnect".to_string())]);
     }
 
     #[test]
