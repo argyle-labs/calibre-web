@@ -18,12 +18,12 @@ name = "calibre-web"
 path = "src/main.rs"
 
 [dependencies]
-plugin-toolkit = { git = "https://gitea.scottkey.me/argyle-labs/orca.git", branch = "feat/media-seam-verbs", package = "orca-plugin-toolkit", default-features = false, features = ["tools", "db", "delegated-http"] }
+plugin-toolkit = { git = "https://github.com/argyle-labs/orca.git", branch = "feat/media-seam-verbs", package = "orca-plugin-toolkit", default-features = false, features = ["tools", "db", "delegated-http"] }
 base64 = "0.22"
 roxmltree = "0.20"
 
 [dev-dependencies]
-plugin-toolkit = { git = "https://gitea.scottkey.me/argyle-labs/orca.git", branch = "feat/media-seam-verbs", package = "orca-plugin-toolkit", default-features = false, features = ["testing"] }
+plugin-toolkit = { git = "https://github.com/argyle-labs/orca.git", branch = "feat/media-seam-verbs", package = "orca-plugin-toolkit", default-features = false, features = ["testing"] }
 tokio = { version = "1", features = ["rt"] }
 
 [lints.clippy]
