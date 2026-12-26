@@ -76,8 +76,8 @@ pub mod tools;
 use plugin_toolkit::clap;
 use plugin_toolkit::media::{
     Capability, Collection, CollectionQuery, DedupeRequest, LibraryState, MaintenanceReport,
-    MediaBackend, MediaError, MediaIdentity, MediaItem, MediaMutation, MediaType, MediaUnit,
-    MediaUrl, Metadata, MetadataSet, RescanTarget, ScanRequest, SeriesRef, Source, SourceKind,
+    MediaBackend, MediaError, MediaIdentity, MediaItem, MediaMutation, MediaScanRequest, MediaType,
+    MediaUnit, MediaUrl, Metadata, MetadataSet, RescanTarget, SeriesRef, Source, SourceKind,
     Variant,
 };
 
@@ -153,7 +153,7 @@ impl MediaBackend for CwMedia {
         media::reload(&self.connect().await?, &what).await
     }
 
-    async fn scan(&self, req: &ScanRequest) -> Result<MediaMutation, MediaError> {
+    async fn scan(&self, req: &MediaScanRequest) -> Result<MediaMutation, MediaError> {
         let what = media::scope_label(&req.scope)?;
         if req.dry_run {
             return Ok(media::would_reload(&what));
